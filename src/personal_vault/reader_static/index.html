@@ -119,6 +119,9 @@
             </div>
           </div>
           <div class="topbar-actions">
+            <button id="open-text-export" class="icon-button" type="button" aria-label="导出全部文字聊天包" title="导出全部文字聊天包" disabled>
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12m-5-5 5 5 5-5M4 16v4h16v-4"></path></svg>
+            </button>
             <button id="theme-toggle" class="icon-button" type="button" aria-label="切换深浅主题" title="切换深浅主题">
               <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="5"></circle><line x1="12" y1="1" x2="12" y2="3"></line><line x1="12" y1="21" x2="12" y2="23"></line><line x1="4.22" y1="4.22" x2="5.64" y2="5.64"></line><line x1="18.36" y1="18.36" x2="19.78" y2="19.78"></line><line x1="1" y1="12" x2="3" y2="12"></line><line x1="21" y1="12" x2="23" y2="12"></line><line x1="4.22" y1="19.78" x2="5.64" y2="18.36"></line><line x1="18.36" y1="5.64" x2="19.78" y2="4.22"></line></svg>
             </button>
@@ -184,6 +187,32 @@
 
       <button id="sidebar-backdrop" class="backdrop sidebar-backdrop" type="button" aria-label="关闭会话列表" tabindex="-1"></button>
       <button id="drawer-backdrop" class="backdrop drawer-backdrop" type="button" aria-label="关闭来源抽屉" tabindex="-1"></button>
+      <dialog id="text-export-dialog" class="annotation-dialog text-export-dialog" aria-labelledby="text-export-title">
+        <header class="dialog-header">
+          <h2 id="text-export-title">导出全部文字聊天包</h2>
+          <button id="close-text-export" class="dialog-close-btn" type="button" aria-label="关闭导出">×</button>
+        </header>
+        <form id="text-export-form">
+          <label>格式
+            <select id="text-export-format">
+              <option value="markdown">Markdown（通用）</option>
+              <option value="chatgpt">ChatGPT JSON（用于 Gemini）</option>
+            </select>
+          </label>
+          <fieldset id="text-export-providers">
+            <legend>来源</legend>
+            <div class="export-provider-options">
+              <label data-archive-provider="openai"><input type="checkbox" name="provider" value="chatgpt" checked>ChatGPT</label>
+              <label data-archive-provider="claude"><input type="checkbox" name="provider" value="claude" checked>Claude</label>
+              <label data-archive-provider="deepseek"><input type="checkbox" name="provider" value="deepseek" checked>DeepSeek</label>
+            </div>
+          </fieldset>
+          <small id="text-export-status" role="status" hidden></small>
+          <div class="dialog-actions">
+            <button id="download-text-export" class="primary-button" type="submit">下载 ZIP</button>
+          </div>
+        </form>
+      </dialog>
       <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
     </div>
     <noscript>Archive Reader 需要启用 JavaScript 才能读取本地 API。</noscript>

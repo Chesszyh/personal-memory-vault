@@ -11,6 +11,7 @@ import re
 import sqlite3
 import stat
 import sys
+import tempfile
 import urllib.parse
 from collections import Counter
 from dataclasses import dataclass
@@ -1704,11 +1705,14 @@ class _ReaderRequestHandler(LocalRequestHandler):
             except ValueError as error:
                 self.close_connection = True
                 raise ReaderError("request path is invalid") from error
-            if path not in ("/api/feedback", "/api/bookmarks", "/api/position", "/api/project-label"):
+            if path not in ("/api/feedback", "/api/bookmarks", "/api/position", "/api/project-label", "/api/export/text-chats"):
                 self.close_connection = True
                 self._method_not_allowed()
                 return
             payload = self._read_json()
+            if path == "/api/export/text-chats":
+                self._serve_text_export(payload)
+                return
             if path == "/api/project-label":
                 project_id, label = payload.get("project_id"), payload.get("label")
                 if not isinstance(project_id, str) or not isinstance(label, str):
@@ -1826,18 +1830,47 @@ class _ReaderRequestHandler(LocalRequestHandler):
             self._send_opened_asset(asset)
 
     def _send_opened_asset(self, asset: OpenedAsset) -> None:
-        encoded = urllib.parse.quote(asset.download_name, safe="")
+        self._send_download(asset.file, asset.size_bytes, asset.download_name, asset.content_type)
+
+    def _serve_text_export(self, payload: dict[str, Any]) -> None:
+        from .export_archive import ArchiveExportError
+        from .export_text import export_text_chats
+
+        export_format = payload.get("format", "markdown")
+        providers = payload.get("providers")
+        if (payload.keys() - {"format", "providers"}
+                or not isinstance(export_format, str)
+                or (providers is not None and (
+                    not isinstance(providers, list) or not all(isinstance(provider, str) for provider in providers)
+                ))):
+            raise ReaderError("导出选项无效。", code="invalid_export_options")
+        filename = "chatgpt-history.zip" if export_format == "chatgpt" else "chat-history.zip"
+        with tempfile.TemporaryDirectory(prefix="pmv-text-export-") as directory:
+            destination = Path(directory) / filename
+            try:
+                export_text_chats(
+                    self.reader_repository.database_path, destination,
+                    providers=tuple(providers) if providers is not None else None,
+                    format=export_format,
+                )
+            except ArchiveExportError as error:
+                raise ReaderError(str(error), code="text_export_failed") from error
+            with destination.open("rb") as file:
+                self._send_download(file, os.fstat(file.fileno()).st_size, filename, "application/zip")
+
+    def _send_download(self, file: BinaryIO, size: int, filename: str, content_type: str) -> None:
+        encoded = urllib.parse.quote(filename, safe="")
         self.send_response(HTTPStatus.OK)
         self._security_headers()
-        self.send_header("Content-Type", asset.content_type)
-        self.send_header("Content-Length", str(asset.size_bytes))
+        self.send_header("Content-Type", content_type)
+        self.send_header("Content-Length", str(size))
         self.send_header("Cache-Control", "private, no-store")
         self.send_header(
             "Content-Disposition",
             f"attachment; filename=\"attachment\"; filename*=UTF-8''{encoded}",
         )
         self.end_headers()
-        for chunk in iter(lambda: asset.file.read(1024 * 1024), b""):
+        for chunk in iter(lambda: file.read(1024 * 1024), b""):
             self.wfile.write(chunk)
 
     def _serve_collection(self, parsed) -> None:

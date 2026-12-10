@@ -6,6 +6,7 @@ import tempfile
 import unittest
 from pathlib import Path
 from unittest import mock
+from zipfile import ZipFile
 
 from personal_vault.export_archive import (
     ArchiveExportError,
@@ -15,6 +16,7 @@ from personal_vault.export_archive import (
     verify_snapshot_html_archive,
 )
 from personal_vault.extension_recovery import BrowserIdentity
+from personal_vault.export_text import export_text_chats
 from tests.test_reader import ReaderFixture
 
 
@@ -27,6 +29,24 @@ class ArchiveExportTests(unittest.TestCase):
 
     def tearDown(self) -> None:
         self.temporary.cleanup()
+
+    def test_text_export_keeps_latest_observation_and_older_only_chats(self) -> None:
+        output = self.root / "text.zip"
+        result = export_text_chats(self.fixture.database_path, output)
+        self.assertEqual((result["conversations"], result["group_chats"]), (3, 1))
+        with ZipFile(output) as archive:
+            index = {item["native_id"]: item for item in json.loads(archive.read("index.json"))}
+            self.assertEqual(index["c1"]["snapshot_key"], "fixture-newer")
+            self.assertEqual(index["c3"]["snapshot_key"], "fixture-older")
+            self.assertIn("中文归档（更新）", archive.read(index["c1"]["path"]).decode())
+            self.assertIn("群聊中的合成助手消息", archive.read(index["g1"]["path"]).decode())
+            self.assertEqual(set(archive.namelist()), {"index.json", *(item["path"] for item in index.values())})
+        with self.assertRaisesRegex(ArchiveExportError, "already exists"):
+            export_text_chats(self.fixture.database_path, output)
+        missing = self.root / "missing.zip"
+        with self.assertRaisesRegex(ArchiveExportError, "no archived chats"):
+            export_text_chats(self.fixture.database_path, missing, providers=("claude",))
+        self.assertFalse(missing.exists())
 
     def test_static_export_preserves_current_branch_alternatives_and_assets(self) -> None:
         output = self.root / "conversation"

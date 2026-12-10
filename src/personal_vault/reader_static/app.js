@@ -62,6 +62,7 @@ async function boot() {
       offset = payload.pagination.next_offset;
     }
     state.providers = new Set(state.snapshots.map(snapshot => snapshot.source.provider).filter(Boolean));
+    configureTextExport();
     state.providerScope = state.providers.has("openai") ? "openai" : state.providers.values().next().value || "";
     for (const provider of state.providers) dom.archiveProvider.add(new Option(providerLabel(provider), provider));
     state.snapshotId = state.snapshots.find(item => item.source.provider === state.providerScope)?.id ?? defaultSnapshotId;
@@ -123,6 +124,8 @@ function collectDom() {
     "list-summary", "retry-list", "conversation-list", "load-more", "list-loading",
     "filter-shared", "open-snapshots", "snapshot-summary-title", "snapshot-summary-meta",
     "open-sidebar", "topbar-conversation-title", "topbar-meta", "theme-toggle", "drawer-toggle",
+    "open-text-export", "text-export-dialog", "close-text-export", "text-export-form",
+    "text-export-format", "text-export-providers", "text-export-status", "download-text-export",
     "reader-view", "snapshot-banner", "snapshot-banner-copy", "snapshot-banner-status",
     "reader-scroll", "reader-state", "conversation", "conversation-eyebrow", "conversation-title",
     "conversation-summary", "conversation-badges", "message-list", "analytics-view",
@@ -176,6 +179,10 @@ function bindEvents() {
     toggleDrawer(true);
   });
   dom.themeToggle.addEventListener("click", toggleTheme);
+  dom.openTextExport.addEventListener("click", () => dom.textExportDialog.showModal());
+  dom.closeTextExport.addEventListener("click", () => dom.textExportDialog.close());
+  dom.textExportForm.addEventListener("change", updateTextExportOptions);
+  dom.textExportForm.addEventListener("submit", downloadTextExport);
   dom.retryList.addEventListener("click", () => loadList({ reset: true, autoSelect: false }));
   dom.loadMore.addEventListener("click", () => loadList({ reset: false, autoSelect: false }));
   dom.clearSearch.addEventListener("click", clearSearch);
@@ -192,6 +199,7 @@ function bindEvents() {
   });
 
   window.addEventListener("keydown", (event) => {
+    if (dom.textExportDialog.open) return;
     const typing = event.target instanceof HTMLInputElement || event.target instanceof HTMLTextAreaElement;
     if (event.key === "/" && !typing) {
       event.preventDefault();
@@ -202,6 +210,61 @@ function bindEvents() {
       toggleDrawer(false);
     }
   });
+}
+
+function configureTextExport() {
+  for (const option of dom.textExportProviders.querySelectorAll("[data-archive-provider]")) {
+    const available = state.providers.has(option.dataset.archiveProvider);
+    option.hidden = !available;
+    option.querySelector("input").disabled = !available;
+  }
+  dom.textExportFormat.querySelector('[value="chatgpt"]').disabled = !state.providers.has("openai");
+  dom.openTextExport.disabled = !dom.textExportProviders.querySelector("input:enabled");
+  updateTextExportOptions();
+}
+
+function updateTextExportOptions() {
+  const useChatGPTFormat = dom.textExportFormat.value === "chatgpt";
+  dom.textExportProviders.hidden = useChatGPTFormat;
+  dom.downloadTextExport.disabled = dom.textExportForm.getAttribute("aria-busy") === "true"
+    || (!useChatGPTFormat && !dom.textExportProviders.querySelector("input:checked:enabled"));
+}
+
+async function downloadTextExport(event) {
+  event.preventDefault();
+  if (dom.downloadTextExport.disabled) return;
+  const format = dom.textExportFormat.value;
+  const providers = format === "chatgpt" ? ["chatgpt"] : new FormData(dom.textExportForm).getAll("provider");
+  dom.textExportForm.setAttribute("aria-busy", "true");
+  dom.textExportStatus.hidden = false;
+  dom.textExportStatus.textContent = "正在生成文字聊天包…";
+  updateTextExportOptions();
+  try {
+    const response = await fetch("/api/export/text-chats", {
+      method: "POST",
+      headers: {"Content-Type": "application/json"},
+      body: JSON.stringify({format, providers}),
+    });
+    if (!response.ok) {
+      const payload = await response.json().catch(() => null);
+      throw new Error(payload?.error?.message || `HTTP ${response.status}`);
+    }
+    const url = URL.createObjectURL(await response.blob());
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = format === "chatgpt" ? "chatgpt-history.zip" : "chat-history.zip";
+    document.body.append(link);
+    link.click();
+    link.remove();
+    window.setTimeout(() => URL.revokeObjectURL(url), 30000);
+    dom.textExportDialog.close();
+    dom.textExportStatus.hidden = true;
+  } catch (error) {
+    dom.textExportStatus.textContent = `导出失败。${error.message}`;
+  } finally {
+    dom.textExportForm.removeAttribute("aria-busy");
+    updateTextExportOptions();
+  }
 }
 
 function initializeTheme() {

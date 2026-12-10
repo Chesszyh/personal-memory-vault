@@ -5,11 +5,13 @@ import json
 import tempfile
 import unittest
 import zipfile
+from contextlib import redirect_stdout
 from pathlib import Path
 
 from personal_vault.annotations import AnnotationStore
 from personal_vault.archive_validation import validate_archive
 from personal_vault.chatgpt_export import import_chatgpt_export
+from personal_vault.cli import main
 from personal_vault.decode_export import DECODE_SCHEMA, decode_export
 from personal_vault.decoded import DecodeError
 from personal_vault.evidence import build_manifest, write_manifest
@@ -71,6 +73,61 @@ class ProviderArchiveTests(unittest.TestCase):
             }))
             archive.writestr("chat_sessions/diagram.png", b"synthetic asset")
         return path
+
+    def test_text_chats_cli_exports_all_providers_and_chatgpt_format(self):
+        chatgpt = self.root / "chatgpt"
+        chatgpt.mkdir()
+        self.write_chatgpt({"content_type": "text", "parts": ["Archived ChatGPT"]}).rename(
+            chatgpt / "conversations.json"
+        )
+        manifest = self.root / "chatgpt-manifest.json"
+        write_manifest(
+            build_manifest(chatgpt, source_id="fixture", source_kind="chatgpt_official_export",
+                           captured_at="2026-11-30"),
+            manifest, evidence_root=chatgpt,
+        )
+        import_chatgpt_export(
+            evidence_root=chatgpt, manifest_path=manifest, output_root=self.vault, identity_scope="fixture",
+        )
+        import_export("claude", self.write_claude(), self.vault, scope="fixture")
+        import_export("deepseek", self.write_deepseek(), self.vault)
+
+        for mode in ("markdown", "chatgpt"):
+            output = self.root / f"{mode}.zip"
+            stdout = io.StringIO()
+            with redirect_stdout(stdout):
+                code = main(["export", "text-chats", str(self.vault), str(output), "--format", mode])
+            self.assertEqual(code, 0)
+            result = json.loads(stdout.getvalue())
+            with zipfile.ZipFile(output) as archive:
+                if mode == "chatgpt":
+                    self.assertEqual(result["providers"], {"chatgpt": 1})
+                    self.assertEqual(archive.namelist(), ["conversations.json"])
+                    self.assertEqual(
+                        json.loads(archive.read("conversations.json")),
+                        json.loads((chatgpt / "conversations.json").read_text()),
+                    )
+                    continue
+                self.assertEqual(result["providers"], {"chatgpt": 1, "claude": 1, "deepseek": 1})
+                index = json.loads(archive.read("index.json"))
+                self.assertEqual([item["native_id"] for item in index], ["same"] * 3)
+                texts = {item["provider"]: archive.read(item["path"]).decode() for item in index}
+                self.assertIn("Archived ChatGPT", texts["chatgpt"])
+                self.assertIn("shared needle Claude", texts["claude"])
+                self.assertIn("current answer", texts["deepseek"])
+                self.assertIn("first branch", texts["deepseek"])
+                self.assertNotIn("fixture reasoning", texts["deepseek"])
+                self.assertFalse(any(name.endswith(".png") for name in archive.namelist()))
+
+        selected = self.root / "selected.zip"
+        with redirect_stdout(io.StringIO()):
+            self.assertEqual(main([
+                "export", "text-chats", str(self.vault), str(selected),
+                "--provider", "claude", "--provider", "deepseek",
+            ]), 0)
+        with zipfile.ZipFile(selected) as archive:
+            index = json.loads(archive.read("index.json"))
+            self.assertEqual({item["provider"] for item in index}, {"claude", "deepseek"})
 
     def test_identity_search_branch_attachments_and_legacy_citation(self):
         legacy = self.root / "legacy"

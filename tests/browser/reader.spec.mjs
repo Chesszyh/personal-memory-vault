@@ -1,5 +1,30 @@
 import {test, expect} from './fixtures.mjs';
 
+test('downloads a text chat bundle from the reader toolbar', async ({page, serverURL}) => {
+  await page.goto(serverURL);
+  await page.getByRole('button', {name:'导出全部文字聊天包'}).click();
+  const dialog = page.getByRole('dialog', {name:'导出全部文字聊天包'});
+  const downloadButton = dialog.getByRole('button', {name:'下载 ZIP'});
+  await expect(dialog.getByLabel('ChatGPT', {exact:true})).toBeChecked();
+  await expect(dialog.getByLabel('Claude', {exact:true})).toBeHidden();
+  await dialog.getByLabel('ChatGPT', {exact:true}).uncheck();
+  await expect(downloadButton).toBeDisabled();
+  await dialog.getByLabel('ChatGPT', {exact:true}).check();
+
+  const downloaded = page.waitForEvent('download');
+  await downloadButton.click();
+  expect((await downloaded).suggestedFilename()).toBe('chat-history.zip');
+  await expect(dialog).toBeHidden();
+
+  await page.getByRole('button', {name:'导出全部文字聊天包'}).click();
+  await dialog.getByLabel('格式').selectOption('chatgpt');
+  await expect(dialog.getByRole('group', {name:'来源'})).toBeHidden();
+  const nativeDownload = page.waitForEvent('download');
+  await downloadButton.click();
+  expect((await nativeDownload).suggestedFilename()).toBe('chatgpt-history.zip');
+  await expect(dialog).toBeHidden();
+});
+
 for (const endpoint of ['snapshots', 'library']) {
   test(`keeps insights open when the initial ${endpoint} request is delayed`, async ({page, serverURL}) => {
     let releaseRequest;

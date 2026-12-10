@@ -166,6 +166,24 @@ personal-vault read serve /path/to/personal-memory-vault
 
 侧栏的“阅读 / 群聊与Dot / 洞察”用于切换普通会话、ChatGPT `group_chats.json` 的规范化线性消息记录和确定性统计。群聊附件继续显示 `resolved / unresolved / ambiguous / external`，不会把缺失二进制伪装成已恢复。
 
+## 文字聊天包
+
+在阅读器右上角选择「导出全部文字聊天包」，选择格式和来源后下载 ZIP。也可使用命令行：
+
+```bash
+personal-vault export text-chats VAULT_ROOT /path/to/chat-history.zip
+```
+
+每条会话对应一个 Markdown 文件，`index.json` 记录归档来源、标题和快照。同一归档来源下的重复会话保留最新版本，较早快照独有的会话也会收录。文字包包含当前分支、其他分支和群聊的消息正文，附件文件留在原归档中。可用 `--provider chatgpt` 等筛选来源，重复该参数可选择多个平台。
+
+如果准备用 Gemini 的「导入聊天记录」迁移 ChatGPT，可以生成保留原始会话结构的 ZIP：
+
+```bash
+personal-vault export text-chats VAULT_ROOT /path/to/chatgpt-history.zip --format chatgpt
+```
+
+这个格式包含各 ChatGPT 账号的 `conversations.json`，有群聊时另含 `group_chats.json`。Gemini 对重新打包的 ZIP 和群聊的识别以实际导入结果为准。
+
 ## 静态 HTML 与 PDF
 
 将单条会话导出为可搬运目录，附件从 CAS 校验后复制到局部 `assets/`：

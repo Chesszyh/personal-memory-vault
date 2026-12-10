@@ -37,6 +37,7 @@ from personal_vault.export_archive import (
     export_snapshot_html_archive,
     verify_snapshot_html_archive,
 )
+from personal_vault.export_text import CHAT_PROVIDERS, export_text_chats
 from personal_vault.extension_recovery import (
     ExtensionRecoveryError,
     compare_replay_exports,
@@ -355,7 +356,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
 
     export_parser = commands.add_parser(
-        "export", help="Create bounded human-readable derivatives from the archive."
+        "export", help="Export conversations from the archive."
     )
     export_commands = export_parser.add_subparsers(
         dest="export_command", required=True
@@ -392,6 +393,20 @@ def build_parser() -> argparse.ArgumentParser:
         help="Re-hash a portable snapshot archive without printing private content.",
     )
     verify_snapshot.add_argument("archive_root", type=Path)
+    export_text = export_commands.add_parser(
+        "text-chats",
+        help="Export archived chats from one or more providers to a ZIP.",
+    )
+    export_text.add_argument("vault_root", type=Path)
+    export_text.add_argument("destination", type=Path, metavar="OUTPUT_ZIP")
+    export_text.add_argument(
+        "--provider", action="append", choices=CHAT_PROVIDERS,
+        help="Limit the export to this provider. Repeat to select multiple providers.",
+    )
+    export_text.add_argument(
+        "--format", choices=("markdown", "chatgpt"), default="markdown",
+        help="Markdown transcripts (default) or ChatGPT conversation JSON for all ChatGPT accounts.",
+    )
 
     cuh = commands.add_parser("cuh", help="Export, import and search source-linked CUH daily reports.")
     cuh_commands = cuh.add_subparsers(dest="cuh_command", required=True)
@@ -786,6 +801,14 @@ def main(argv: Sequence[str] | None = None) -> int:
             if not result.validation.ok:
                 return 1
             return 2 if synthesis is not None and synthesis["status"] == "failed" else 0
+        if args.command == "export" and args.export_command == "text-chats":
+            result = export_text_chats(
+                args.vault_root / "canonical" / "archive.sqlite", args.destination,
+                providers=tuple(args.provider) if args.provider else None,
+                format=args.format,
+            )
+            print(json.dumps(result, ensure_ascii=False))
+            return 0
         if args.command == "export" and args.export_command == "conversation-html":
             result = export_conversation_html(
                 vault_root=args.vault_root,

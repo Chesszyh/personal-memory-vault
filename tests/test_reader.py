@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import hashlib
+import io
 import json
 import sqlite3
 import tempfile
@@ -10,6 +11,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 from pathlib import Path
+from zipfile import ZipFile
 
 from personal_vault.database import connect_database
 from personal_vault.reader import (
@@ -673,6 +675,25 @@ class ReaderHTTPTests(unittest.TestCase):
             urllib.request.urlopen(request, timeout=5)
         self.assertEqual(error.exception.code, 405)
         error.exception.close()
+
+    def test_text_chat_download_is_private_and_rejects_cross_origin_requests(self) -> None:
+        url = f"{self.base_url}/api/export/text-chats"
+        payload = b'{"format":"markdown","providers":["chatgpt"]}'
+        headers = {"Content-Type": "application/json"}
+        request = urllib.request.Request(url, data=payload, headers={**headers, "Origin": self.base_url})
+        with urllib.request.urlopen(request, timeout=5) as response:
+            self.assertEqual(response.headers["Content-Type"], "application/zip")
+            self.assertEqual(response.headers["Cache-Control"], "private, no-store")
+            self.assertIn("chat-history.zip", response.headers["Content-Disposition"])
+            with ZipFile(io.BytesIO(response.read())) as archive:
+                index = json.loads(archive.read("index.json"))
+                self.assertEqual({row["native_id"] for row in index}, {"c1", "c2", "c3", "g1"})
+
+        request = urllib.request.Request(url, data=payload, headers={**headers, "Origin": "https://untrusted.example"})
+        with self.assertRaises(urllib.error.HTTPError) as rejected:
+            urllib.request.urlopen(request, timeout=5)
+        with rejected.exception as response:
+            self.assertEqual(response.code, 403)
 
     def test_network_binding_requires_explicit_host(self) -> None:
         server = create_reader_server(self.fixture.database_path, self.root, host="0.0.0.0", port=0)
