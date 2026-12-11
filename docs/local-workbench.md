@@ -13,6 +13,8 @@ bash scripts/update-chatgpt.sh /path/to/export.zip --date 2026-10-07 \
 
 不传目录时，选择 `--export-root` 下最新的日期目录，且目录必须包含 `conversations.json` 或 `conversations-*.json`。也可显式传 ZIP，支持根目录或单层包装目录中的官方导出；文件名为日期时可省略 `--date`。ZIP 解压结果保存在 vault 的 `evidence/zip/`，重复导入时重新计算 ZIP 的 SHA-256 内容摘要，并与带格式版本的来源标记及文件元数据核对后复用已有目录。内容变化或旧标记缺少摘要时，使用新的 `--source-id` 创建快照；已有解压目录不覆盖。默认路径与账号范围以 `src/personal_vault/update_export.py` 的 `main` 参数为准；默认账号范围为 `new-chatgpt-account`。旧账号使用 `--identity-scope legacy-chatgpt-account`，已有批次重跑时用 `--source-id` 保持其原名称。
 
+增量导入后，vault 内解压的 ZIP 附件通过硬链接与附件库共享同一份内容。各快照保留原来的附件路径和引用。跨文件系统时保留独立副本。应将 vault 内的解压快照视为只读来源。
+
 脚本显示来源清单、导出结构检查、增量导入、归档验收等阶段进度，并更新记忆候选。完成后报告新增、更新、未变和本次未出现的会话数量，具体会话清单写入 `*-changes.json`。本次未出现不等于删除。重跑相同导出返回 `no_op`，不重复创建快照或候选，不改变已有审核决定。相同日期有另一份导出时，放在独立目录，并用 `--date` 和 `--source-id` 指定独立快照名称。
 
 默认只使用本地 Python 和 SQLite。配置模型后可用 `--synthesize` 启用验收后的增量记忆综合。大导出需要数分钟校验。归档失败可修正后重跑，综合失败可用相同命令继续处理。结束后刷新浏览器即可查看。 [自动记忆](automatic-memory.md)

@@ -2,13 +2,16 @@ import contextlib
 import io
 import json
 import os
+import shutil
 import sqlite3
 import tempfile
 import unittest
 import zipfile
 from pathlib import Path
 
+from personal_vault.evidence import load_manifest, verify_manifest
 from personal_vault.update_export import extract_export, latest_export, main
+from personal_vault.workflow import WorkflowError, compact_chatgpt_zip_assets
 from tests import test_chatgpt_export
 
 
@@ -23,6 +26,7 @@ class UpdateExportTests(unittest.TestCase):
                 path.mkdir()
                 conversation = test_chatgpt_export.ChatGPTExportImportTests.conversation()
                 (path / "conversations-000.json").write_text(json.dumps([conversation]))
+                (path / "attachment.dat").write_bytes(b"asset")
             (exports / "2026-09-25").mkdir()
             self.assertEqual(latest_export(exports).name, "2026-09-24")
             args = ["--export-root", str(exports), "--vault-root", str(root / "vault")]
@@ -32,23 +36,63 @@ class UpdateExportTests(unittest.TestCase):
             self.assertIn('"import_status": "no_op"', out.getvalue())
             with contextlib.closing(sqlite3.connect(root / "vault/canonical/archive.sqlite")) as db:
                 self.assertEqual(db.execute("SELECT count(*) FROM snapshots").fetchone()[0], 1)
+                asset_path = db.execute("SELECT storage_path FROM assets").fetchone()[0]
+            source_asset = exports / "2026-09-24/attachment.dat"
+            self.assertFalse(source_asset.samefile(root / "vault" / asset_path))
 
     def test_zip_import_progress_repeat_and_change_summary(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
             archive = root / "2026-10-02.zip"
+            conversation = test_chatgpt_export.ChatGPTExportImportTests.conversation()
+            conversation["mapping"]["message-1"]["message"]["content"] = {
+                "content_type": "image_asset_pointer",
+                "asset_pointer": "file-service://file-asset-1",
+            }
             with zipfile.ZipFile(archive, "w") as bundle:
-                bundle.writestr("export/conversations.json", json.dumps([test_chatgpt_export.ChatGPTExportImportTests.conversation()]))
+                bundle.writestr("export/conversations.json", json.dumps([conversation]))
+                bundle.writestr("export/file-asset-1.dat", b"asset")
             args = [str(archive), "--vault-root", str(root / "vault")]
             with contextlib.redirect_stdout(io.StringIO()) as out:
                 self.assertEqual(main(args), 0)
                 self.assertIn('"added_conversations": 1', out.getvalue())
                 self.assertIn("阶段：增量导入", out.getvalue())
+            vault = root / "vault"
+            snapshot = "chatgpt-new-account-2026-10-02"
+            evidence = vault / "evidence" / "zip" / snapshot / "export"
+            with contextlib.closing(sqlite3.connect(vault / "canonical/archive.sqlite")) as db:
+                asset_path = db.execute("SELECT storage_path FROM assets").fetchone()[0]
+                self.assertEqual(db.execute(
+                    "SELECT resolution_status FROM message_asset_refs"
+                ).fetchone()[0], "resolved")
+            extracted_asset = evidence / "file-asset-1.dat"
+            stored_asset = vault / asset_path
+            self.assertTrue(extracted_asset.samefile(stored_asset))
+            manifest = load_manifest(vault / "manifests" / "sources" / snapshot / "manifest.json")
+            self.assertTrue(verify_manifest(evidence, manifest).ok)
             with contextlib.redirect_stdout(io.StringIO()) as out:
                 self.assertEqual(main(args), 0)
                 self.assertIn('"import_status": "no_op"', out.getvalue())
                 self.assertIn('"added_conversations": 0', out.getvalue())
                 self.assertIn('"unchanged_conversations": 1', out.getvalue())
+            extracted_asset.unlink()
+            extracted_asset.write_bytes(b"other")
+            with self.assertRaisesRegex(WorkflowError, "content no longer matches"):
+                compact_chatgpt_zip_assets(evidence_root=evidence, vault_root=vault, manifest=manifest)
+            self.assertEqual(extracted_asset.read_bytes(), b"other")
+            self.assertEqual(stored_asset.read_bytes(), b"asset")
+            extracted_asset.write_bytes(b"asset")
+            self.assertEqual(compact_chatgpt_zip_assets(
+                evidence_root=evidence, vault_root=vault, manifest=manifest
+            ), 1)
+            self.assertTrue(extracted_asset.samefile(stored_asset))
+            next_archive = root / "2026-10-03.zip"
+            shutil.copyfile(archive, next_archive)
+            with contextlib.redirect_stdout(io.StringIO()) as out:
+                self.assertEqual(main([str(next_archive), "--vault-root", str(vault)]), 0)
+                self.assertIn('"unchanged_conversations": 1', out.getvalue())
+            next_asset = evidence.parent.with_name("chatgpt-new-account-2026-10-03") / "export" / extracted_asset.name
+            self.assertTrue(next_asset.samefile(extracted_asset))
 
     def test_non_dated_directory_requires_date(self):
         with tempfile.TemporaryDirectory() as temporary, contextlib.redirect_stderr(io.StringIO()):

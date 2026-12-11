@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import errno
 import json
 import os
 import re
+import stat
 import tempfile
 from dataclasses import asdict, dataclass
 from pathlib import Path
@@ -17,8 +19,10 @@ from .chatgpt_export import (
     doctor_chatgpt_export,
     import_chatgpt_export,
 )
+from .conversation_archive import _file_hash
 from .evidence import (
     EvidenceError,
+    _entries_from_manifest,
     build_manifest,
     load_manifest,
     verify_manifest,
@@ -120,6 +124,57 @@ def _manifest_for_update(
     return manifest, "created"
 
 
+def compact_chatgpt_zip_assets(
+    *, evidence_root: Path, vault_root: Path, manifest: dict[str, Any]
+) -> int:
+    """Share attachment storage with an extracted ZIP owned by the vault."""
+    source_id = manifest["source"]["id"]
+    if not _SAFE_SOURCE_ID.fullmatch(source_id):
+        raise WorkflowError("invalid snapshot name for ZIP attachment deduplication")
+    zip_root = vault_root / "evidence" / "zip"
+    extraction = zip_root / source_id
+    marker = zip_root / f"{source_id}.zip-input.json"
+    if extraction not in (evidence_root, evidence_root.parent) or not marker.is_file():
+        return 0
+
+    staging = vault_root / ".staging"
+    staging.mkdir(exist_ok=True)
+    staging_device = staging.stat().st_dev
+    linked = 0
+    # A temporary link outside the evidence tree keeps the manifest inventory stable.
+    with tempfile.TemporaryDirectory(prefix="asset-link-", dir=staging) as directory:
+        temporary = Path(directory) / "asset"
+        for entry in _entries_from_manifest(manifest):
+            if entry.kind != "file" or not entry.path.endswith(".dat"):
+                continue
+            evidence_file = evidence_root / entry.path
+            digest = entry.sha256
+            stored_file = vault_root / "assets" / "sha256" / digest[:2] / digest
+            evidence_stat = evidence_file.lstat()
+            stored_stat = stored_file.lstat()
+            if not (
+                stat.S_ISREG(evidence_stat.st_mode)
+                and stat.S_ISREG(stored_stat.st_mode)
+                and evidence_stat.st_size == stored_stat.st_size == entry.size
+            ):
+                raise WorkflowError(f"attachment no longer matches the manifest: {entry.path}")
+            if evidence_stat.st_dev != staging_device or stored_stat.st_dev != staging_device:
+                continue
+            if evidence_stat.st_ino == stored_stat.st_ino:
+                continue
+            if _file_hash(evidence_file) != digest or _file_hash(stored_file) != digest:
+                raise WorkflowError(f"attachment content no longer matches the manifest: {entry.path}")
+            try:
+                os.link(stored_file, temporary)
+            except OSError as error:
+                if error.errno in (errno.EXDEV, errno.ENOTSUP):
+                    continue
+                raise
+            os.replace(temporary, evidence_file)
+            linked += 1
+    return linked
+
+
 def update_chatgpt_official(
     *,
     evidence_root: Path,
@@ -170,6 +225,11 @@ def update_chatgpt_official(
         output_root=vault_root,
         identity_scope=identity_scope,
     )
+    if evidence_root.is_relative_to(vault_root / "evidence" / "zip"):
+        notify("合并附件副本")
+        compact_chatgpt_zip_assets(
+            evidence_root=evidence_root, vault_root=vault_root, manifest=manifest
+        )
     notify("验收归档")
     validation = validate_archive(vault_root)
     report_path = (
