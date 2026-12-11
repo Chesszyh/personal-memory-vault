@@ -91,7 +91,8 @@ def _text(value: Any) -> str:
 
 def _asset_markup(attachment: Mapping[str, Any], local_path: str | None) -> str:
     name = _text(attachment.get("name") or "未命名附件")
-    status = _text(attachment.get("status") or "unknown")
+    raw_status = attachment.get("status") or "unknown"
+    status = _text({"deleted": "内容已删除", "deletion_pending": "删除未完成"}.get(raw_status, raw_status))
     if local_path is None:
         return f'<li class="asset missing"><span>{name}</span><small>{status}</small></li>'
     href = _text(local_path)

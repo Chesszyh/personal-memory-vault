@@ -211,6 +211,51 @@ test('renders archived sandbox images and downloads and identifies missing origi
   await expect(page.locator('#render-test .intel-caption')).toHaveText('Original caption');
 });
 
+test('confirms removal of attachment content and keeps the message visible', async ({page, serverURL}) => {
+  const sha256 = 'a'.repeat(64);
+  const download_url = '/api/assets/' + sha256;
+  const name = 'synthetic-report.txt';
+  let deletionCount = 0;
+  await page.route('**/api/conversations/**', async route => {
+    const response = await route.fetch();
+    const data = await response.json();
+    const node = data.conversation.current_branch.find(node => node.message?.role === 'assistant');
+    node.message.attachments = [{sha256, download_url, name, status:'resolved'}];
+    await route.fulfill({response, json:data});
+  });
+  await page.route('**/api/assets/delete', async route => {
+    expect(route.request().postDataJSON()).toEqual({sha256});
+    deletionCount++;
+    await route.fulfill({json:{status:'deleted'}});
+  });
+
+  await page.goto(serverURL);
+  const download = page.getByRole('link', {name:new RegExp(name)});
+  const message = download.locator('xpath=ancestor::*[@data-message-identity-key]');
+  const button = message.getByRole('button', {name:'删除附件内容'});
+  await expect(download).toHaveAttribute('href', serverURL + download_url);
+  page.once('dialog', dialog => dialog.dismiss());
+  await button.click();
+  await expect(download).toBeVisible();
+  expect(deletionCount).toBe(0);
+
+  const messageKey = await message.getAttribute('data-message-identity-key');
+  const updatedMessage = page.locator(`[data-message-identity-key="${messageKey}"]`).first();
+  const messageText = await updatedMessage.locator('p').first().textContent();
+  let confirmation;
+  page.once('dialog', async dialog => {
+    confirmation = dialog.message();
+    await dialog.accept();
+  });
+  await button.click();
+  await expect(updatedMessage).toContainText('内容已删除');
+  await expect(updatedMessage).toContainText(name);
+  await expect(updatedMessage).toContainText(messageText);
+  await expect(updatedMessage.locator('a[download]')).toHaveCount(0);
+  expect(confirmation).toContain('原始消息和附件记录会保留');
+  expect(deletionCount).toBe(1);
+});
+
 test('never executes component expressions, raw HTML or SVG event handlers', async ({page, serverURL}) => {
   await render(page,serverURL,'<Chart content={globalThis.__injected = true}/><box><text>Visible</text></box><svg viewBox="0 0 100 100" onload="window.__injected=true"><script>window.__injected=true</script><rect width="10" height="10" fill="red" onclick="window.__injected=true"/></svg>\n\n[Bad](javascript:alert(1))');
   expect(await page.evaluate(()=>window.__injected)).toBeUndefined();

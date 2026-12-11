@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import io
+import hashlib
 import json
 import tempfile
 import unittest
@@ -73,6 +74,27 @@ class ProviderArchiveTests(unittest.TestCase):
             }))
             archive.writestr("chat_sessions/diagram.png", b"synthetic asset")
         return path
+
+    def test_delete_deepseek_asset_keeps_the_message_and_raw_export_valid(self):
+        archive = self.write_deepseek()
+        result = import_export("deepseek", archive, self.vault)
+        reader = ReaderRepository(self.vault / "canonical/archive.sqlite", self.vault)
+        digest = hashlib.sha256(b"synthetic asset").hexdigest()
+        copy, = (self.vault / "raw").rglob("diagram.png")
+        message_file = copy.with_name("same.json")
+        original = message_file.read_bytes()
+        reader.delete_asset(digest)
+        self.assertFalse(copy.exists())
+        self.assertEqual(message_file.read_bytes(), original)
+        self.assertEqual(import_export("deepseek", archive, self.vault)["snapshot_id"], result["snapshot_id"])
+        with zipfile.ZipFile(archive) as original_zip:
+            self.assertEqual(original_zip.read("chat_sessions/diagram.png"), b"synthetic asset")
+        item = reader.library()["items"][0]
+        detail = reader.get_conversation(item["snapshot_id"], item["identity_key"])["conversation"]
+        message = detail["current_branch"][-1]["message"]
+        self.assertEqual(message["attachments"][0]["status"], "deleted")
+        self.assertIsNone(message["attachments"][0]["download_url"])
+        self.assertTrue(validate_archive(self.vault).ok)
 
     def test_text_chats_cli_exports_all_providers_and_chatgpt_format(self):
         chatgpt = self.root / "chatgpt"

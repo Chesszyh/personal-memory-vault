@@ -695,6 +695,37 @@ class ReaderHTTPTests(unittest.TestCase):
         with rejected.exception as response:
             self.assertEqual(response.code, 403)
 
+    def test_local_asset_deletion_preserves_references_in_regular_and_group_messages(self) -> None:
+        sha256 = self.fixture.asset_sha256
+        url = self.base_url + "/api/assets/delete"
+        payload = json.dumps({"sha256": sha256}).encode()
+        headers = {"Content-Type": "application/json"}
+        request = urllib.request.Request(url, data=payload, headers={**headers, "Origin": "https://other.example"})
+        with self.assertRaises(urllib.error.HTTPError) as rejected:
+            urllib.request.urlopen(request, timeout=5)
+        with rejected.exception as response:
+            self.assertEqual(response.code, 403)
+        self.assertTrue(self.fixture.asset_path.exists())
+
+        with urllib.request.urlopen(urllib.request.Request(
+            url, data=payload, headers={**headers, "Origin": self.base_url}
+        ), timeout=5) as response:
+            self.assertEqual(json.load(response), {"status": "deleted", "sha256": sha256})
+        self.assertFalse(self.fixture.asset_path.exists())
+        with self.assertRaises(urllib.error.HTTPError) as removed:
+            urllib.request.urlopen(self.base_url + f"/api/assets/{sha256}", timeout=5)
+        with removed.exception as response:
+            self.assertEqual(response.code, 410)
+        for route, key in (("conversations", self.fixture.c1_key), ("group-threads", self.fixture.group_key)):
+            path = f"/api/{route}/{urllib.parse.quote(key, safe='')}?snapshot_id=2"
+            body, response = self._get(path)
+            response.close()
+            attachments = [item for node in json.loads(body)["conversation"]["current_branch"]
+                           for item in (node.get("message") or {}).get("attachments", [])
+                           if item["sha256"] == sha256]
+            self.assertTrue(attachments)
+            self.assertTrue(all(item["status"] == "deleted" and item["download_url"] is None for item in attachments))
+
     def test_network_binding_requires_explicit_host(self) -> None:
         server = create_reader_server(self.fixture.database_path, self.root, host="0.0.0.0", port=0)
         self.addCleanup(server.server_close)

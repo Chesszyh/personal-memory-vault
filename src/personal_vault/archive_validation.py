@@ -16,9 +16,10 @@ from typing import Any, Iterable, Mapping
 from personal_vault.decode_export import DECODE_SCHEMA
 from personal_vault.decoders.chatgpt import _message_text, message_columns
 from personal_vault.database import SCHEMA_VERSION
+from .asset_storage import ASSET_ROOT, asset_deleted, managed_attachment_copies, provider_raw_path
 
 
-CAS_ROOT = "assets/sha256"
+CAS_ROOT = ASSET_ROOT
 _SHA256 = re.compile(r"[0-9a-f]{64}")
 _SAFE_LABEL = re.compile(r"[A-Za-z0-9._-]+")
 
@@ -1003,6 +1004,7 @@ def _validate_snapshot_metrics(
 def _validate_manifest_and_ndjson(
     database: sqlite3.Connection,
     root_fd: int,
+    vault_root: Path,
     checks: _Checks,
     snapshots: tuple[sqlite3.Row, ...],
 ) -> None:
@@ -1054,9 +1056,19 @@ def _validate_manifest_and_ndjson(
             }
             coverage_failures += manifest_files != coverage_rows
             if snapshot["source_kind"] != "chatgpt_official_export":
-                manifest_path = Path(snapshot["evidence_manifest_path"])
-                raw_dir = Path("raw").joinpath(*manifest_path.parts[1:-1], manifest_path.stem)
+                raw_dir = provider_raw_path(snapshot["evidence_manifest_path"])
+                asset_paths = {
+                    row[0] for row in database.execute(
+                        """SELECT ao.evidence_path FROM asset_observations ao
+                           JOIN source_file_coverage fc ON fc.snapshot_id=ao.snapshot_id
+                             AND fc.evidence_path=ao.evidence_path
+                           WHERE ao.snapshot_id=? AND fc.source_record_count=0""",
+                        (snapshot_id,),
+                    )
+                }
                 for name, (size, sha256) in manifest_files.items():
+                    if name in asset_paths and asset_deleted(vault_root, sha256):
+                        continue
                     digest = _digest_vault_file(root_fd, (raw_dir / name).as_posix())
                     coverage_failures += (digest.size, digest.sha256) != (size, sha256)
         except (OSError, ValueError, RuntimeError, json.JSONDecodeError, TypeError, KeyError):
@@ -1275,12 +1287,13 @@ def _validate_decoded_conversations(
 
 
 def _validate_cas(
-    database: sqlite3.Connection, root_fd: int, checks: _Checks
+    database: sqlite3.Connection, root_fd: int, vault_root: Path, checks: _Checks
 ) -> None:
     rows = tuple(database.execute("SELECT sha256,size_bytes,storage_path FROM assets"))
     expected_paths: set[str] = set()
     failures = 0
     total_bytes = 0
+    deleted_count = 0
     for row in rows:
         sha256 = str(row["sha256"])
         size = int(row["size_bytes"])
@@ -1289,6 +1302,12 @@ def _validate_cas(
         total_bytes += size
         if not _SHA256.fullmatch(sha256) or storage_path != canonical_path:
             failures += 1
+            continue
+        if asset_deleted(vault_root, sha256):
+            deleted_count += 1
+            failures += sum(
+                os.path.lexists(path) for path in managed_attachment_copies(database, vault_root, sha256)
+            )
             continue
         expected_paths.add(storage_path)
     try:
@@ -1309,6 +1328,8 @@ def _validate_cas(
             failures += 1
     checks.metric("global.assets.count", count=len(rows))
     checks.metric("global.assets.bytes", count=total_bytes)
+    if deleted_count:
+        checks.metric("global.assets.deleted", count=deleted_count)
     checks.violations("cas.closure.violations", int(failures))
     checks.violations(
         "cas.orphan_assets.violations",
@@ -1494,8 +1515,8 @@ def validate_archive(
                         _safe_snapshot_label(str(snapshot["snapshot_key"])),
                     )
                 _validate_state_digests(database, checks, snapshots)
-                _validate_manifest_and_ndjson(database, root_fd, checks, snapshots)
-                _validate_cas(database, root_fd, checks)
+                _validate_manifest_and_ndjson(database, root_fd, vault_root.resolve(), checks, snapshots)
+                _validate_cas(database, root_fd, vault_root.resolve(), checks)
                 _validate_search(database, checks)
                 _validate_staging(root_fd, checks)
             except (sqlite3.Error, OSError, ValueError, RuntimeError, json.JSONDecodeError) as error:

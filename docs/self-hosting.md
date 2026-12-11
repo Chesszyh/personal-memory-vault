@@ -67,7 +67,7 @@ ExecStart=/usr/bin/python3 -m personal_vault memory serve %h/.local/share/person
 
 ## 迁移已有 vault
 
-复制整个 vault，包含 canonical、assets、decoded、manifests、memory、derived，以及已有的活动证据目录。最后同步数据库前，停止来源端写入服务并完成 SQLite WAL 检查点，或使用 SQLite backup API 创建一致副本；不要只复制仍在写入的 `.sqlite` 主文件。
+复制整个 vault，包含 canonical、assets、decoded、manifests、memory、derived，以及已有的附件删除记录与活动证据目录。最后同步数据库前，停止来源端写入服务并完成 SQLite WAL 检查点，或使用 SQLite backup API 创建一致副本；不要只复制仍在写入的 `.sqlite` 主文件。
 
 传输完成后比较文件内容，在服务端仓库根目录验收规范库：
 

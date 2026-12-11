@@ -30,6 +30,8 @@ personal-vault read serve /path/to/vault --port 0
 personal-vault memory serve /path/to/vault --port 0
 ```
 
+通过 `127.0.0.1` 或 `localhost` 打开阅读器时，可以在会话附件或「文件库」选择「删除附件内容」。同一文件在 vault 内的所有附件副本会被移除，原始消息、附件引用和快照保留。以后导入相同内容时，已有删除记录会阻止原件重新进入附件库。另存的 ZIP、独立备份和 vault 外的来源仍按自己的保留策略管理。远程访问时可用 SSH 将阅读器端口转发到本机同一端口。
+
 Linux 常驻服务见 [常驻部署](self-hosting.md)。以下脚本用于 Linux 会话中的临时后台服务：
 
 ```bash

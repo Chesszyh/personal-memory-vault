@@ -13,6 +13,7 @@ from urllib.parse import quote
 
 from personal_vault.database import SCHEMA_VERSION
 from personal_vault.decoded import Conversation, canonical_json as _canonical_json, json_hash as _json_hash
+from .asset_storage import asset_deleted, asset_path
 
 
 class ArchiveImportError(RuntimeError):
@@ -55,7 +56,7 @@ def _integer_id(database: Any, table: str, key_column: str, key: str) -> int:
 def _copy_to_content_store(
     *, source: Path, output_root: Path, sha256: str, size_bytes: int
 ) -> str:
-    relative = Path("assets") / "sha256" / sha256[:2] / sha256
+    relative = asset_path(sha256)
     target = output_root / relative
     target.parent.mkdir(parents=True, exist_ok=True)
 
@@ -739,18 +740,22 @@ def _record_source_absences(
 def insert_asset(
     database: Any, *, entry: dict[str, Any], evidence_root: Path,
     output_root: Path, snapshot_id: int, declared_name: str | None,
+    managed_source: bool = False,
 ) -> int:
     evidence_path = entry["path"]
     sha256 = entry.get("sha256")
     size_bytes = entry.get("size")
     if not isinstance(sha256, str) or not isinstance(size_bytes, int):
         raise ArchiveImportError(f"asset manifest entry is incomplete: {evidence_path}")
-    storage_path = _copy_to_content_store(
-        source=evidence_root / evidence_path,
-        output_root=output_root,
-        sha256=sha256,
-        size_bytes=size_bytes,
-    )
+    source = evidence_root / evidence_path
+    if asset_deleted(output_root, sha256):
+        if managed_source:
+            source.unlink(missing_ok=True)
+        storage_path = asset_path(sha256).as_posix()
+    else:
+        storage_path = _copy_to_content_store(
+            source=source, output_root=output_root, sha256=sha256, size_bytes=size_bytes
+        )
     database.execute(
         """INSERT INTO assets (sha256, size_bytes, storage_path)
              VALUES (?, ?, ?) ON CONFLICT(sha256) DO NOTHING""",

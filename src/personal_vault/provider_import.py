@@ -24,6 +24,7 @@ from personal_vault.decode_export import (
 )
 from personal_vault.decoded import DecodeError, conversation_from_record
 from personal_vault.evidence import build_manifest, load_manifest, verify_manifest, write_manifest
+from .asset_storage import omitted_assets
 
 IMPORT_VERSION = 1
 
@@ -112,8 +113,10 @@ def import_export(
         if not conversations:
             raise DecodeError("export has no conversations")
 
+        removable_paths = set(assets) - source_counts.keys()
         with closing(connect_database(vault / "canonical" / "archive.sqlite")) as db:
             db.execute("BEGIN IMMEDIATE")
+            omitted = omitted_assets(vault, manifest["entries"], removable_paths)
             existing = db.execute(
                 """SELECT s.* FROM snapshots s JOIN sources o ON o.id=s.source_id
                    WHERE o.source_key=? AND s.snapshot_key=?""", (source_key, snapshot_key),
@@ -122,14 +125,16 @@ def import_export(
                 for field in ("decoded_ndjson", "source_records_ndjson", "evidence_manifest"):
                     if _file_hash(vault / existing[f"{field}_path"]) != existing[f"{field}_sha256"]:
                         raise ArchiveImportError(f"existing snapshot has changed {field}")
-                if not verify_manifest(vault / raw_path, load_manifest(vault / manifest_path)).ok:
+                if not verify_manifest(
+                    vault / raw_path, load_manifest(vault / manifest_path), omitted_paths=omitted
+                ).ok:
                     raise ArchiveImportError("existing raw export differs from its manifest")
                 _verify_snapshot_state_digest(db, snapshot_id=existing["id"])
                 return {"status": "no_op", "snapshot_id": existing["id"], "source_key": source_key,
                         "snapshot_key": snapshot_key, "conversations": conversations, "messages": messages}
 
             if (vault / raw_path).exists():
-                if not verify_manifest(vault / raw_path, manifest).ok:
+                if not verify_manifest(vault / raw_path, manifest, omitted_paths=omitted).ok:
                     raise ArchiveImportError("existing raw export differs from its manifest")
             else:
                 (vault / raw_path).parent.mkdir(parents=True, exist_ok=True)
@@ -174,7 +179,8 @@ def import_export(
             source_records = _insert_source_records(db, snapshot_id=snapshot_id, source_records_path=source_file)
             observations = {
                 reference: insert_asset(db, entry=evidence_files[reference], snapshot_id=snapshot_id,
-                                        evidence_root=root, output_root=vault, declared_name=name)
+                                        evidence_root=root, output_root=vault, declared_name=name,
+                                        managed_source=reference in removable_paths)
                 for reference, name in assets.items()
             }
 

@@ -20,6 +20,7 @@ from personal_vault.database import (
     connect_database,
 )
 from personal_vault.evidence import EvidenceError, load_manifest, verify_manifest
+from .asset_storage import asset_deleted, is_managed_zip, omitted_zip_assets
 
 
 from personal_vault.conversation_archive import (
@@ -283,6 +284,8 @@ def _verify_snapshot_assets(database: Any, *, snapshot_id: int, output_root: Pat
         if pure.is_absolute() or ".." in pure.parts:
             raise ChatGPTImportError("stored CAS asset path escapes the vault")
         path = output_root / Path(*pure.parts)
+        if asset_deleted(output_root, sha256) and not path.exists() and not path.is_symlink():
+            continue
         if path.is_symlink():
             raise ChatGPTImportError("stored CAS asset path is a symlink")
         try:
@@ -605,6 +608,7 @@ def _insert_physical_assets(
     snapshot_id: int,
 ) -> _AssetResolver:
     friendly_names = _load_asset_friendly_names(evidence_root)
+    managed_source = is_managed_zip(output_root, evidence_root, manifest["source"]["id"])
     observations: dict[str, int] = {}
     for entry in manifest["entries"]:
         evidence_path = entry.get("path")
@@ -616,7 +620,7 @@ def _insert_physical_assets(
             continue
         observations[evidence_path] = insert_asset(
             database, entry=entry, evidence_root=evidence_root, output_root=output_root,
-            snapshot_id=snapshot_id, declared_name=(
+            snapshot_id=snapshot_id, managed_source=managed_source, declared_name=(
                 friendly_names.get(evidence_path) or friendly_names.get(evidence_path[:-4])
             ),
         )
@@ -1292,7 +1296,7 @@ def _captured_at_microseconds(value: str) -> int:
 
 
 def doctor_chatgpt_export(
-    *, evidence_root: Path, manifest_path: Path
+    *, evidence_root: Path, manifest_path: Path, vault_root: Path | None = None
 ) -> ChatGPTDoctorResult:
     """Read and validate a Snapshot without creating vault artifacts."""
 
@@ -1300,7 +1304,8 @@ def doctor_chatgpt_export(
     manifest_path = manifest_path.expanduser().resolve(strict=True)
     try:
         manifest = load_manifest(manifest_path)
-        verification = verify_manifest(evidence_root, manifest)
+        omitted = omitted_zip_assets(vault_root, evidence_root, manifest) if vault_root else set()
+        verification = verify_manifest(evidence_root, manifest, omitted_paths=omitted)
     except EvidenceError as error:
         raise ChatGPTImportError(f"cannot verify evidence manifest: {error}") from error
     if not verification.ok:
@@ -1383,7 +1388,9 @@ def import_chatgpt_export(
         raise ChatGPTImportError("identity_scope must be non-empty and contain no whitespace")
     try:
         manifest = load_manifest(manifest_path)
-        verification = verify_manifest(evidence_root, manifest)
+        verification = verify_manifest(
+            evidence_root, manifest, omitted_paths=omitted_zip_assets(output_root, evidence_root, manifest)
+        )
     except EvidenceError as error:
         raise ChatGPTImportError(f"cannot verify evidence manifest: {error}") from error
     if not verification.ok:

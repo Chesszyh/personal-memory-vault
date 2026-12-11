@@ -975,6 +975,22 @@ details:focus-visible {
   white-space: nowrap;
 }
 
+.attachment-delete {
+  justify-self: start;
+  border: 0;
+  padding: 3px 0;
+  background: transparent;
+  color: var(--ink-faint);
+  cursor: pointer;
+  font: inherit;
+  font-size: 11px;
+}
+
+.attachment-delete:hover {
+  color: var(--ink);
+  text-decoration: underline;
+}
+
 .alternatives {
   margin-top: 12px;
   border: 1px solid color-mix(in srgb, var(--accent) 18%, var(--line));

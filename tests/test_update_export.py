@@ -9,13 +9,61 @@ import unittest
 import zipfile
 from pathlib import Path
 
+from personal_vault.archive_validation import validate_archive
 from personal_vault.evidence import load_manifest, verify_manifest
+from personal_vault.reader import ReaderRepository
 from personal_vault.update_export import extract_export, latest_export, main
 from personal_vault.workflow import WorkflowError, compact_chatgpt_zip_assets
 from tests import test_chatgpt_export
 
 
 class UpdateExportTests(unittest.TestCase):
+    def test_deleted_zip_attachment_preserves_messages_and_stays_deleted_on_import(self):
+        with tempfile.TemporaryDirectory() as temporary, contextlib.redirect_stdout(io.StringIO()):
+            root = Path(temporary)
+            vault = root / "vault"
+            conversation = test_chatgpt_export.ChatGPTExportImportTests.conversation()
+            conversation["mapping"]["message-1"]["message"]["metadata"]["attachments"] = [
+                {"id": "file-asset-1", "name": "source.txt"}
+            ]
+            original = json.dumps([conversation])
+            packages = [root / f"2026-10-{day:02d}.zip" for day in (2, 3, 4)]
+            for archive in packages:
+                with zipfile.ZipFile(archive, "w") as bundle:
+                    bundle.writestr("export/conversations.json", original)
+                    bundle.writestr("export/file-asset-1.dat", b"synthetic attachment")
+            def update(archive):
+                self.assertEqual(main([str(archive), "--vault-root", str(vault)]), 0)
+            for archive in packages[:2]:
+                update(archive)
+
+            database_path = vault / "canonical/archive.sqlite"
+            def rows():
+                with contextlib.closing(sqlite3.connect(database_path)) as db:
+                    return (
+                        db.execute("SELECT * FROM message_versions ORDER BY id").fetchall(),
+                        db.execute("SELECT * FROM message_asset_refs ORDER BY id").fetchall(),
+                    )
+            before = rows()
+            self.assertEqual(len(before[1]), 2)
+            with contextlib.closing(sqlite3.connect(database_path)) as db:
+                digest, storage_path = db.execute("SELECT sha256, storage_path FROM assets").fetchone()
+            repository = ReaderRepository(database_path, vault)
+            repository.delete_asset(digest)
+            repository.delete_asset(digest)
+            self.assertEqual(rows(), before)
+            self.assertFalse((vault / storage_path).exists())
+            update(packages[0])
+            self.assertEqual(rows(), before)
+            update(packages[2])
+            for archive in packages:
+                snapshot = f"chatgpt-new-account-2026-10-{archive.stem[-2:]}"
+                export = vault / "evidence" / "zip" / snapshot / "export"
+                self.assertFalse((export / "file-asset-1.dat").exists())
+                self.assertEqual((export / "conversations.json").read_text(), original)
+            self.assertFalse((vault / storage_path).exists())
+            self.assertTrue(validate_archive(vault).ok)
+
     def test_latest_selection_and_real_repeat_import(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)

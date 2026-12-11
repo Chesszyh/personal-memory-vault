@@ -749,7 +749,9 @@ def _entries_from_manifest(manifest: dict[str, Any]) -> tuple[EvidenceEntry, ...
     return _validate_manifest(manifest)
 
 
-def verify_manifest(root: Path, manifest: dict[str, Any]) -> VerificationResult:
+def verify_manifest(
+    root: Path, manifest: dict[str, Any], *, omitted_paths: frozenset[str] | set[str] = frozenset()
+) -> VerificationResult:
     expected_entries = _entries_from_manifest(manifest)
     expected_hash = tree_sha256(expected_entries)
     actual_entries = scan_evidence(root)
@@ -762,12 +764,14 @@ def verify_manifest(root: Path, manifest: dict[str, Any]) -> VerificationResult:
         actual = actual_by_path.get(path)
         if expected is None:
             differences.append(f"unexpected: {path}")
+        elif actual is None and path in omitted_paths and expected.kind == "file":
+            continue
         elif actual is None:
             differences.append(f"missing: {path}")
         elif actual != expected:
             differences.append(f"changed: {path}")
     return VerificationResult(
-        ok=not differences and actual_hash == expected_hash,
+        ok=not differences,
         expected_tree_sha256=expected_hash,
         actual_tree_sha256=actual_hash,
         expected_entries=len(expected_entries),

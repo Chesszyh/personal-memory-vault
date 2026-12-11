@@ -23,6 +23,7 @@ from typing import Any, BinaryIO, Iterator, Mapping, Sequence
 from .local_http import LocalRequestHandler, validate_bind_host
 from .database import SCHEMA_VERSION
 from .annotations import AnnotationStore
+from .asset_storage import asset_deleted, asset_path, delete_asset_content
 from .pi_archive import PiArchive
 from .decoders import claude, deepseek
 from .decoders.chatgpt import message_model, message_presentation
@@ -46,6 +47,7 @@ _STATIC_FILES = {
     "/static/activities.css": ("activities.css", "text/css; charset=utf-8"),
     "/static/activities.js": ("activities.js", "text/javascript; charset=utf-8"),
     "/static/annotations.js": ("annotations.js", "text/javascript; charset=utf-8"),
+    "/static/attachment_actions.js": ("attachment_actions.js", "text/javascript; charset=utf-8"),
     "/static/rich_components.js": ("rich_components.js", "text/javascript; charset=utf-8"),
     "/static/markdown.js": ("markdown.js", "text/javascript; charset=utf-8"),
     "/static/vendor/katex.js": ("vendor/katex.js", "text/javascript; charset=utf-8"),
@@ -1009,9 +1011,32 @@ class ReaderRepository:
             "snapshot_deltas": snapshot_deltas,
         }
 
+    def attachment_status(self, sha256: str | None, status: str) -> str:
+        if sha256 and asset_deleted(self.vault_root, sha256):
+            if (self.vault_root / asset_path(sha256)).exists():
+                return "deletion_pending"
+            return "deleted"
+        return status
+
+    def delete_asset(self, sha256: str) -> dict[str, str]:
+        if not _valid_sha256(sha256):
+            raise ReaderError("附件标识无效。")
+        try:
+            delete_asset_content(self.database_path, self.vault_root, sha256)
+        except FileNotFoundError as error:
+            raise ReaderError("未找到附件。", status=HTTPStatus.NOT_FOUND) from error
+        except (OSError, sqlite3.Error, ValueError) as error:
+            raise ReaderError(
+                "无法删除附件内容，请检查归档文件或等待当前导入完成后重试。",
+                code="asset_delete_failed", status=HTTPStatus.CONFLICT,
+            ) from error
+        return {"status": "deleted", "sha256": sha256}
+
     def open_asset(self, sha256: str) -> OpenedAsset:
         if not isinstance(sha256, str) or _SHA256_RE.fullmatch(sha256) is None:
             raise ReaderError("asset identity must be a lowercase SHA-256 digest", code="invalid_asset")
+        if asset_deleted(self.vault_root, sha256):
+            raise ReaderError("附件内容已移除。", code="asset_deleted", status=HTTPStatus.GONE)
         with self._connection() as database:
             row = database.execute(
                 """SELECT a.sha256, a.size_bytes, a.storage_path,
@@ -1110,6 +1135,7 @@ class ReaderRepository:
         for row in rows:
             name = row["declared_name"] or row["normalized_reference"] or row["reference_value"]
             sha256 = row["sha256"] if _valid_sha256(row["sha256"]) else None
+            status = self.attachment_status(sha256, row["resolution_status"])
             result.setdefault(int(row["message_observation_id"]), []).append(
                 {
                     "ordinal": int(row["ordinal"]),
@@ -1118,11 +1144,11 @@ class ReaderRepository:
                     "mime": mimetypes.guess_type(str(name or ""))[0] or "application/octet-stream",
                     "size_bytes": row["size_bytes"],
                     "sha256": sha256,
-                    "status": row["resolution_status"],
+                    "status": status,
                     "resolution_method": row["resolution_method"],
                     "candidate_count": int(row["candidate_count"]),
                     "candidates": _parse_json(row["candidates_json"], []),
-                    "download_url": f"/api/assets/{sha256}" if row["resolution_status"] == "resolved" and sha256 else None,
+                    "download_url": f"/api/assets/{sha256}" if status == "resolved" and sha256 else None,
                 }
             )
         return result
@@ -1177,7 +1203,7 @@ class ReaderRepository:
         for row in rows:
             name = row["declared_name"] or row["reference_value"] or "未命名附件"
             sha256 = row["sha256"] if _valid_sha256(row["sha256"]) else None
-            status = str(row["resolution_status"])
+            status = self.attachment_status(sha256, str(row["resolution_status"]))
             result.setdefault(int(row["message_observation_id"]), []).append(
                 {
                     "ordinal": int(row["ordinal"]),
@@ -1705,9 +1731,28 @@ class _ReaderRequestHandler(LocalRequestHandler):
             except ValueError as error:
                 self.close_connection = True
                 raise ReaderError("request path is invalid") from error
-            if path not in ("/api/feedback", "/api/bookmarks", "/api/position", "/api/project-label", "/api/export/text-chats"):
+            if path not in ("/api/feedback", "/api/bookmarks", "/api/position", "/api/project-label", "/api/export/text-chats", "/api/assets/delete"):
                 self.close_connection = True
                 self._method_not_allowed()
+                return
+            if path == "/api/assets/delete":
+                port = self.server.server_port
+                local_hosts = {f"127.0.0.1:{port}", f"localhost:{port}"}
+                if port == 80:
+                    local_hosts.update(("127.0.0.1", "localhost"))
+                if not (
+                    self.client_address[0] == self.connection.getsockname()[0] == "127.0.0.1"
+                    and self.headers.get("Host") in local_hosts
+                ):
+                    self.close_connection = True
+                    raise ReaderError(
+                        "请通过本机工作台删除附件。", code="local_access_required",
+                        status=HTTPStatus.FORBIDDEN,
+                    )
+                payload = self._read_json()
+                if set(payload) != {"sha256"} or not isinstance(payload["sha256"], str):
+                    raise ReaderError("请提供附件标识。")
+                self._send_json(self.reader_repository.delete_asset(payload["sha256"]))
                 return
             payload = self._read_json()
             if path == "/api/export/text-chats":

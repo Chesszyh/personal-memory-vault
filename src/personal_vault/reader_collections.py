@@ -123,7 +123,7 @@ class ArchiveCollections:
         limit, offset = _pagination(limit, offset, maximum=200)
         if kind not in ('', 'image', 'audio', 'video', 'document', 'other'):
             raise _error('文件类型无效。')
-        if status not in ('', 'resolved', 'unresolved', 'ambiguous'):
+        if status not in ('', 'resolved', 'unresolved', 'ambiguous', 'deleted', 'deletion_pending'):
             raise _error('文件状态无效。')
         try:
             zone = ZoneInfo(time_zone)
@@ -151,13 +151,15 @@ class ArchiveCollections:
                 category = mime.split('/')[0] if mime.split('/')[0] in ('image', 'audio', 'video') else (
                     'document' if mime.startswith('text/') or any(x in mime for x in ('pdf', 'document', 'sheet', 'presentation')) else 'other')
                 native = raw.get('origination_thread_id')
+                asset_status = self.repository.attachment_status(row['sha256'], row['resolution_status'] or 'unresolved')
                 item = dict(id=row['id'], title=raw.get('file_name') or raw.get('normalized_name') or raw.get('file_id'),
                     kind=category, mime=mime, size_bytes=raw.get('file_size_bytes'),
                     created_at=raw.get('file_upload_time') or raw.get('created_at'),
-                    status=row['resolution_status'] or 'unresolved', sha256=row['sha256'],
+                    status=asset_status, sha256=row['sha256'],
                     state=raw.get('state'), deleted_at=raw.get('deleted_at'),
                     conversation_url=conversations.get(native),
-                    download_url=_url('/api/archive/file', record_id=row['id']) if row['sha256'] else None)
+                    download_url=_url('/api/archive/file', record_id=row['id'])
+                    if row['sha256'] and asset_status == 'resolved' else None)
                 project_id = raw.get('gizmo_id') if raw.get('is_project') else None
                 item['project_id'] = project_id
                 item['project_name'] = labels.get(snapshot['identity_scope'] + ':' + project_id,

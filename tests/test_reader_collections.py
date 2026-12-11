@@ -85,6 +85,20 @@ class CollectionTests(unittest.TestCase):
         with self.assertRaises(ReaderError): self.collections.open_file(self.data['files'][1])
         with self.assertRaises(ReaderError): self.collections.files(2,date_from='invalid')
 
+    def test_file_catalog_keeps_removed_attachment_records(self):
+        record_id = self.data['files'][0]
+        original = self.collections.file(record_id)
+        self.reader.delete_asset(original['sha256'])
+
+        self.assertEqual(self.collections.files(2, status='resolved')['items'], [])
+        item, = self.collections.files(2, status='deleted')['items']
+        self.assertEqual(item['id'], record_id)
+        self.assertIsNone(item['download_url'])
+        self.assertEqual(self.collections.file(record_id), original)
+        with self.assertRaises(ReaderError) as error:
+            self.collections.open_file(record_id)
+        self.assertEqual(error.exception.status, 410)
+
     def test_shares_attach_to_conversations_and_filter_the_library(self):
         self.assertEqual(self.collections.shares(2)['total'],2)
         self.assertIsNone(self.collections.shares(2,query='Missing')['items'][0]['conversation_url'])

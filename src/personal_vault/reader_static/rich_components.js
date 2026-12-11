@@ -1,3 +1,5 @@
+import {attachmentStateLabel} from './attachment_actions.js';
+
 const names = new Set('box row col grid grid-item title caption text badge cite memorycite filecite entity link icon asyncimage image chart divider card carousel list list-item table table-row table-cell table-header tabs tab-group tab progress stat button input textarea select option checkbox radio radio-group slider svg'.split(' '));
 const voids = new Set('asyncimage image chart divider icon cite memorycite filecite entity input checkbox radio slider progress stat'.split(' '));
 const inline = new Set('badge cite memorycite filecite entity link icon text'.split(' '));
@@ -120,10 +122,10 @@ function sourceName(value) {
   catch { return String(value); }
 }
 export function archivedAsset(reference, context={}) {
-  const attachments=(context.attachments || []).filter(item=>item.download_url);
+  const attachments=(context.attachments || []).filter(item=>item.download_url || attachmentStateLabel(item.status));
   const exact=attachments.filter(item=>[item.reference,item.reference_value,item.normalized_reference,item.name].some(value=>value===reference));
   const candidates=exact.length ? exact : attachments.filter(item=>[item.reference,item.reference_value,item.normalized_reference,item.name].some(value=>value && sourceName(value)===sourceName(reference)));
-  const matches=[...new Map(candidates.map(item=>[item.download_url,item])).values()];
+  const matches=[...new Map(candidates.map(item=>[item.download_url || item.sha256,item])).values()];
   return matches.length===1 ? matches[0] : null;
 }
 function localAssetURL(value) {
@@ -136,7 +138,8 @@ export function mediaNode(reference, label, context={}) {
   if (url && /^image\/(?:png|jpeg|gif|webp|avif)$/.test(asset.mime || '')) {
     const image=node('img'); image.src=url; image.alt=label || asset.name || ''; image.loading='lazy'; figure.append(image);
   } else {
-    figure.append(node('span',label || sourceName(reference) || '图片','intel-media-label'),node('small','导出未包含可显示的原图','intel-media-status'));
+    figure.append(node('span',label || sourceName(reference) || '图片','intel-media-label'),
+      node('small',attachmentStateLabel(asset?.status) || '导出未包含可显示的原图','intel-media-status'));
   }
   return figure;
 }
@@ -145,6 +148,8 @@ export function linkNode(reference, label, context={}) {
   const assetURL=asset && localAssetURL(asset.download_url);
   const link=node('a',label || reference);
   if (assetURL) { link.href=assetURL; link.download=asset.name || ''; return link; }
+  const deletionStatus=attachmentStateLabel(asset?.status);
+  if (deletionStatus) return node('span',`${label || reference}（${deletionStatus}）`,'intel-unavailable-link');
   try {
     const url=new URL(String(reference));
     if (['http:','https:','mailto:'].includes(url.protocol)) {link.href=url.href;link.target='_blank';link.rel='noreferrer noopener';return link;}

@@ -1,5 +1,6 @@
 import {snapshotLabel} from './labels.js';
 import {renderPageDocument} from './page_document.js';
+import {attachmentStateLabel, canDeleteAttachment, deleteAttachment} from './attachment_actions.js';
 
 const $ = id => document.getElementById(id);
 const section = location.pathname.split('/').at(-1);
@@ -207,7 +208,8 @@ function addSourceBrowser(el, item) {
   revision.addEventListener('change', () => read());
 }
 function fileCard(item) {
-  const state = {resolved:'有原件', unresolved:'仅有记录', ambiguous:'待匹配'}[item.status];
+  const deletionStatus = attachmentStateLabel(item.status);
+  const state = deletionStatus || {resolved:'有原件', unresolved:'仅有记录', ambiguous:'待匹配'}[item.status];
   const el = card(item.title, `${state} · ${formatSize(item.size_bytes)} · ${formatDate(item.created_at)}`);
   if (item.kind === 'image' && item.download_url) {
     const image = node('img', null, 'collection-thumbnail'); image.src = item.download_url; image.alt = item.title; image.loading = 'lazy'; el.append(image);
@@ -216,6 +218,11 @@ function fileCard(item) {
   if (item.deleted_at) el.append(node('p', '来源删除时间：' + formatDate(item.deleted_at), 'collection-meta'));
   const actions = node('div', null, 'collection-actions');
   if (item.download_url) actions.append(link('下载原件', item.download_url, true));
+  if (canDeleteAttachment(item)) {
+    actions.append(button(deletionStatus ? '重试删除' : '删除附件内容', async () => {
+      if (await deleteAttachment(item, item.title)) await load();
+    }));
+  }
   if (item.conversation_url) actions.append(link('查看原会话', item.conversation_url));
   const details = node('details'); details.append(node('summary', '文件详情'));
   let loaded = false;

@@ -13,6 +13,7 @@ from pathlib import Path
 from typing import Any
 
 from .archive_validation import ArchiveValidationResult, validate_archive
+from .asset_storage import archive_asset_writer, asset_deleted, asset_path, is_managed_zip, omitted_zip_assets
 from .chatgpt_export import (
     ChatGPTDoctorResult,
     ChatGPTImportResult,
@@ -89,6 +90,7 @@ def _manifest_for_update(
     evidence_root: Path,
     manifest_path: Path,
     *,
+    vault_root: Path,
     source_id: str,
     captured_at: str,
 ) -> tuple[dict[str, Any], str]:
@@ -106,7 +108,9 @@ def _manifest_for_update(
             raise WorkflowError(
                 "existing update manifest does not match source id, kind, or capture time"
             )
-        verification = verify_manifest(evidence_root, manifest)
+        verification = verify_manifest(
+            evidence_root, manifest, omitted_paths=omitted_zip_assets(vault_root, evidence_root, manifest)
+        )
         if not verification.ok:
             raise WorkflowError(
                 "existing update manifest no longer matches the evidence tree: "
@@ -131,10 +135,7 @@ def compact_chatgpt_zip_assets(
     source_id = manifest["source"]["id"]
     if not _SAFE_SOURCE_ID.fullmatch(source_id):
         raise WorkflowError("invalid snapshot name for ZIP attachment deduplication")
-    zip_root = vault_root / "evidence" / "zip"
-    extraction = zip_root / source_id
-    marker = zip_root / f"{source_id}.zip-input.json"
-    if extraction not in (evidence_root, evidence_root.parent) or not marker.is_file():
+    if not is_managed_zip(vault_root, evidence_root, source_id):
         return 0
 
     staging = vault_root / ".staging"
@@ -142,14 +143,23 @@ def compact_chatgpt_zip_assets(
     staging_device = staging.stat().st_dev
     linked = 0
     # A temporary link outside the evidence tree keeps the manifest inventory stable.
-    with tempfile.TemporaryDirectory(prefix="asset-link-", dir=staging) as directory:
+    with (
+        archive_asset_writer(vault_root / "canonical" / "archive.sqlite"),
+        tempfile.TemporaryDirectory(prefix="asset-link-", dir=staging) as directory,
+    ):
         temporary = Path(directory) / "asset"
         for entry in _entries_from_manifest(manifest):
             if entry.kind != "file" or not entry.path.endswith(".dat"):
                 continue
             evidence_file = evidence_root / entry.path
             digest = entry.sha256
-            stored_file = vault_root / "assets" / "sha256" / digest[:2] / digest
+            assert digest is not None
+            if asset_deleted(vault_root, digest):
+                if evidence_file.exists() and _file_hash(evidence_file) != digest:
+                    raise WorkflowError(f"attachment content no longer matches the manifest: {entry.path}")
+                evidence_file.unlink(missing_ok=True)
+                continue
+            stored_file = vault_root / asset_path(digest)
             evidence_stat = evidence_file.lstat()
             stored_stat = stored_file.lstat()
             if not (
@@ -208,6 +218,7 @@ def update_chatgpt_official(
         manifest, manifest_status = _manifest_for_update(
             evidence_root,
             manifest_path,
+            vault_root=vault_root,
             source_id=source_id,
             captured_at=captured_at,
         )
@@ -216,7 +227,7 @@ def update_chatgpt_official(
 
     notify("检查导出结构")
     doctor = doctor_chatgpt_export(
-        evidence_root=evidence_root, manifest_path=manifest_path
+        evidence_root=evidence_root, manifest_path=manifest_path, vault_root=vault_root
     )
     notify("增量导入")
     imported = import_chatgpt_export(

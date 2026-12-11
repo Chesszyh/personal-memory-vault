@@ -1,6 +1,7 @@
 import {accountLabel, providerLabel, snapshotLabel as formatSnapshotLabel} from './labels.js';
 import {addMessageActions, addBookmarksButton, trackPosition, savedPosition} from "./annotations.js";
 import { renderMarkdown, cleanCitationMarkers } from "./markdown.js";
+import { attachmentStateLabel, canDeleteAttachment, deleteAttachment } from "./attachment_actions.js";
 
 const API = Object.freeze({
   library: "/api/library",
@@ -1142,9 +1143,41 @@ function renderAttachments(attachments) {
       element("strong", null, attachment.name || "未命名附件"),
       element("small", null, [formatBytes(attachment.size_bytes), shortHash(attachment.sha256)].filter(Boolean).join(" · "))
     );
+    const deletionStatus = attachmentStateLabel(attachment.status);
+    if (deletionStatus) copy.append(element("small", null, deletionStatus));
     const status = attachment.status === "resolved" ? "原件已关联" : attachment.status || "未解析";
-    card.append(copy, element("span", "attachment-status", status));
+    card.append(copy);
+    if (!deletionStatus) card.append(element("span", "attachment-status", status));
     list.append(card);
+    if (canDeleteAttachment(attachment)) {
+      const button = element("button", "attachment-delete", deletionStatus ? "重试删除" : "删除附件内容");
+      button.type = "button";
+      button.addEventListener("click", async () => {
+        button.disabled = true;
+        try {
+          if (!await deleteAttachment(attachment, attachment.name)) return;
+          const conversation = state.conversation;
+          if (!conversation) return;
+          for (const node of [...conversation.current_branch, ...conversation.alternative_nodes]) {
+            for (const item of node.message?.attachments || []) {
+              if (item.sha256 === attachment.sha256) {
+                item.status = "deleted";
+                item.download_url = null;
+              }
+            }
+          }
+          const scrollTop = dom.readerScroll.scrollTop;
+          renderConversation();
+          renderDrawer();
+          dom.readerScroll.scrollTop = scrollTop;
+        } catch (error) {
+          showToast(error.message);
+        } finally {
+          button.disabled = false;
+        }
+      });
+      list.append(button);
+    }
     if (safeDownload && /^(image\/(png|jpeg|gif|webp|avif))$/.test(attachment.mime || "")) {
       const image = element("img", "attachment-preview");
       image.src = safeDownload; image.alt = attachment.name || "图片附件";
