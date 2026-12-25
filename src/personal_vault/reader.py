@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import contextlib
 import hashlib
+import io
 import json
 import mimetypes
 import os
@@ -1620,6 +1621,10 @@ class _ReaderRequestHandler(LocalRequestHandler):
                 query = urllib.parse.parse_qs(parsed.query, keep_blank_values=True)
                 self._send_json(self.reader_repository.citation(_optional_query_text(query, "source")))
                 return
+            if parsed.path == "/api/export/conversation-markdown":
+                query = urllib.parse.parse_qs(parsed.query, keep_blank_values=True)
+                self._serve_conversation_markdown(query)
+                return
             if parsed.path == "/api/pi/sessions":
                 self._send_json(PiArchive(self.reader_repository.vault_root).sessions())
                 return
@@ -1902,6 +1907,37 @@ class _ReaderRequestHandler(LocalRequestHandler):
                 raise ReaderError(str(error), code="text_export_failed") from error
             with destination.open("rb") as file:
                 self._send_download(file, os.fstat(file.fileno()).st_size, filename, "application/zip")
+
+    def _serve_conversation_markdown(self, query: dict[str, list[str]]) -> None:
+        from .export_text import conversation_markdown
+
+        identity = _required_query_text(query, "conversation")
+        if identity.startswith("pi/"):
+            try:
+                data = PiArchive(self.reader_repository.vault_root).conversation(identity[3:])["conversation"]
+            except ValueError:
+                result = None
+            else:
+                title = " ".join((data["title"] or "未命名会话").split()) or "未命名会话"
+                lines = [f"# {title}"]
+                for node in data["current_branch"]:
+                    message = node["message"]
+                    if message["role"] in ("user", "assistant") and (message["text"] or "").strip():
+                        lines.extend(("## 用户" if message["role"] == "user" else "## 助手", message["text"]))
+                result = title, "\n\n".join(lines) + "\n"
+        else:
+            result = conversation_markdown(
+                self.reader_repository.database_path,
+                _required_query_int(query, "snapshot_id"),
+                identity,
+                group=_optional_query_text(query, "kind") == "group_thread",
+            )
+        if result is None:
+            raise ReaderError("找不到要导出的会话。", code="conversation_not_found", status=HTTPStatus.NOT_FOUND)
+        title, markdown = result
+        filename = re.sub(r'[\x00-\x1f\x7f<>:"/\\|?*]', "_", title)[:60].strip(" .") or "未命名会话"
+        content = markdown.encode("utf-8")
+        self._send_download(io.BytesIO(content), len(content), f"{filename}.md", "text/markdown; charset=utf-8")
 
     def _send_download(self, file: BinaryIO, size: int, filename: str, content_type: str) -> None:
         encoded = urllib.parse.quote(filename, safe="")

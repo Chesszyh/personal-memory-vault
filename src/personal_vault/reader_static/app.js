@@ -129,6 +129,7 @@ function collectDom() {
     "text-export-format", "text-export-providers", "text-export-status", "download-text-export",
     "reader-view", "snapshot-banner", "snapshot-banner-copy", "snapshot-banner-status",
     "reader-scroll", "reader-state", "conversation", "conversation-eyebrow", "conversation-title",
+    "export-conversation-markdown",
     "conversation-summary", "conversation-badges", "message-list", "analytics-view",
     "analytics-state", "analytics-content", "drawer", "close-drawer", "show-provenance",
     "show-snapshots", "drawer-state", "sidebar-backdrop", "drawer-backdrop", "toast"
@@ -823,6 +824,11 @@ function renderConversation() {
     : state.snapshot?.source?.kind === "pi_session" ? "Pi 会话"
       : providerLabel(state.snapshot?.source?.provider);
   dom.conversationTitle.textContent = conversation.title || "无标题会话";
+  dom.exportConversationMarkdown.href = withQuery("/api/export/conversation-markdown", {
+    snapshot_id: state.snapshot.id,
+    conversation: conversation.identity_key,
+    kind: conversation.kind,
+  });
   dom.conversationSummary.textContent = "";
   renderConversationBadges(conversation);
   if (conversation.shares?.length) {

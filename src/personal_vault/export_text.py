@@ -97,6 +97,29 @@ def _transcript(database: sqlite3.Connection, chat: sqlite3.Row, *, group: bool)
     return "\n\n".join(lines) + "\n"
 
 
+def conversation_markdown(
+    database_path: Path, snapshot_id: int, identity_key: str, *, group: bool,
+) -> tuple[str, str] | None:
+    entity = "group_thread" if group else "conversation"
+    title = "name" if group else "title"
+    with closing(connect_reader_database(database_path)) as database:
+        database.execute("BEGIN")
+        chat = database.execute(
+            f"""SELECT i.id AS chat_id, o.id AS observation_id, o.snapshot_id,
+                       v.{title} AS title,
+                       CASE s.provider WHEN 'openai' THEN 'chatgpt' ELSE s.provider END AS provider
+                  FROM {entity}_observations o
+                  JOIN {entity}_identities i ON i.id = o.{entity}_identity_id
+                  JOIN {entity}_versions v ON v.id = o.{entity}_version_id
+                  JOIN sources s ON s.id = i.source_id
+                 WHERE o.snapshot_id = ? AND i.identity_key = ?""",
+            (snapshot_id, identity_key),
+        ).fetchone()
+        if chat is None:
+            return None
+        return chat["title"] or "未命名会话", _transcript(database, chat, group=group)
+
+
 def _write_markdown(
     archive: ZipFile, database: sqlite3.Connection, providers: tuple[str, ...],
 ) -> tuple[Counter[str], int]:

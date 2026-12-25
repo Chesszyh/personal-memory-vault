@@ -666,6 +666,18 @@ details:focus-visible {
   border-bottom: 1px solid var(--line);
 }
 
+.conversation-header-tools {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.conversation-header-tools a {
+  color: var(--ink-soft);
+  font-size: 12px;
+  white-space: nowrap;
+}
 
 .eyebrow {
   margin: 0 0 8px;

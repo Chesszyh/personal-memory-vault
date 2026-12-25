@@ -1,4 +1,21 @@
+import {readFile} from 'node:fs/promises';
 import {test, expect} from './fixtures.mjs';
+
+test('downloads the open conversation from the selected snapshot as Markdown', async ({page, serverURL}) => {
+  const conversation = encodeURIComponent('openai/chatgpt-official/fixture/conversations/c1');
+  await page.goto(`${serverURL}/?snapshot=fixture-older&conversation=${conversation}`);
+  const exportLink = page.getByRole('link', {name:'导出 Markdown'});
+  const downloaded = page.waitForEvent('download');
+  await exportLink.click();
+  const file = await downloaded;
+  expect(file.suggestedFilename()).toBe('中文归档.md');
+  const markdown = await readFile(await file.path(), 'utf8');
+  expect(markdown).toContain('# 中文归档\n');
+  expect(markdown).toContain('稳定全文检索词 alpha。');
+  expect(markdown).toContain('替代回答，仅用于分支测试。');
+  expect(markdown).not.toContain('已更新');
+  await expect(page.locator('#conversation-title')).toHaveText('中文归档');
+});
 
 test('downloads a text chat bundle from the reader toolbar', async ({page, serverURL}) => {
   await page.goto(serverURL);

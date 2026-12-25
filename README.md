@@ -184,7 +184,11 @@ personal-vault export text-chats VAULT_ROOT /path/to/chatgpt-history.zip --forma
 
 这个格式包含各 ChatGPT 账号的 `conversations.json`，有群聊时另含 `group_chats.json`。Gemini 对重新打包的 ZIP 和群聊的识别以实际导入结果为准。
 
-## 静态 HTML 与 PDF
+## 单条对话导出
+
+在阅读器打开一条对话，点击标题上方的「导出 Markdown」，即可下载当前快照的 `.md`。归档对话导出正文与其他分支，Pi 会话导出当前分支，Markdown 文件不包含附件。
+
+### 静态 HTML 与 PDF
 
 将单条会话导出为可搬运目录，附件从 CAS 校验后复制到局部 `assets/`：
 
