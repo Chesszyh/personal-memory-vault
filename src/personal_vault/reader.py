@@ -822,19 +822,23 @@ class ReaderRepository:
                           mv.update_time AS message_update_time,
                           mv.status AS message_status, mv.recipient,
                           sd.content AS message_text
-                     FROM node_observations no
-                     JOIN node_identities ni ON ni.id = no.node_identity_id
+                     FROM node_identities ni
+                     -- Start with this conversation's nodes, not every node in the snapshot.
+                     CROSS JOIN node_observations no ON no.node_identity_id = ni.id AND no.snapshot_id = ?
                      JOIN node_versions nv ON nv.id = no.node_version_id
                      LEFT JOIN node_identities pi ON pi.id = no.parent_node_identity_id
                      LEFT JOIN current_branch_nodes cb
                        ON cb.snapshot_id = no.snapshot_id
                       AND cb.conversation_identity_id = ni.conversation_identity_id
                       AND cb.node_identity_id = ni.id
-                     LEFT JOIN message_observations mo ON mo.node_observation_id = no.id
+                     LEFT JOIN message_observations mo
+                       ON mo.snapshot_id = no.snapshot_id
+                      AND mo.message_identity_id = no.message_identity_id
+                      AND mo.node_observation_id = no.id
                      LEFT JOIN message_identities mi ON mi.id = mo.message_identity_id
                      LEFT JOIN message_versions mv ON mv.id = mo.message_version_id
                      LEFT JOIN search_documents sd ON sd.message_version_id = mv.id
-                    WHERE no.snapshot_id = ? AND ni.conversation_identity_id = ?
+                    WHERE ni.conversation_identity_id = ?
                     ORDER BY CASE WHEN cb.depth IS NULL THEN 1 ELSE 0 END,
                              cb.depth, no.json_pointer, ni.identity_key""",
                 (snapshot_id, conversation["conversation_identity_id"]),
